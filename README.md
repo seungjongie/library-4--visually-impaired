@@ -5,6 +5,9 @@
 실시간 음성 파이프라인 백엔드입니다. [Pipecat](https://github.com/pipecat-ai/pipecat)
 프레임워크 위에 STT → RAG → LLM → TTS를 연결했습니다.
 
+프론트엔드는 이 저장소에 포함되어 있지 않습니다 — Figma로 디자인했으며 별도
+보고서에 첨부되어 있습니다.
+
 ## 파이프라인
 
 ```
@@ -13,25 +16,39 @@ WebRTC 입력 (SmallWebRTCTransport)
   → WhisperSTTService (faster-whisper, large-v3, 로컬)
   → context_aggregator.user()
   → RagOrchestrator (LangGraph: 이 턴에 RAG 조회가 필요한지 판단)
-       └ 필요시 ChromaDB에서 유사 독서후기 검색 → 시스템 메시지로 컨텍스트 주입
+       ├ 첫 턴: 세션 시작 시 봇이 먼저 물어본 "어떤 책 읽으셨나요?"에 대한
+       │        답을 book_title로 캡처하고, 국립중앙도서관 서지정보 API로
+       │        ISBN을 조회한다 (인증키 없으면 조용히 건너뜀)
+       └ 이후 턴: book_title로 스코핑해 ChromaDB에서 유사 독서후기 검색
+                  → 시스템 메시지로 컨텍스트 주입
   → OLLamaLLMService (EXAONE, Ollama 로컬 서빙)
   → LLMOutputCleaner (추론(<think>/<thought>) 블록 제거, 마크다운/이모지 정제)
   → MmsTtsKorService (facebook/mms-tts-kor 커스텀 TTS)
   → WebRTC 출력
   → context_aggregator.assistant()
+
+세션 종료 시(on_pipeline_finished): 전체 대화를 참가자 1인칭 감상문으로 요약해
+book_key와 함께 SQLite(reviews.db)에 저장한다.
 ```
 
 ## 파일 구성
 
-| 파일 | 역할 |
-| --- | --- |
-| `bot.py` | 메인 진입점. `pipecat-ai` 개발용 러너로 WebRTC 시그널링을 맡기고 파이프라인을 조립한다. |
-| `model_select.py` | 세션 시작 시 Ollama에 실제로 pull된 모델 중 우선순위가 가장 높은 LLM을 자동 선택한다. |
-| `llm_output_cleaner.py` | LLM 스트리밍 출력에서 추론 블록(`</think>`/`</thought>`)과 마크다운/이모지를 걸러 TTS로 넘긴다. |
-| `mms_tts_kor_service.py` | `facebook/mms-tts-kor`를 Pipecat `TTSService` 인터페이스로 감싼 커스텀 TTS 구현. |
-| `rag_query.py` | ChromaDB(`book_reviews_coldstart`)에서 의미 유사 독서후기를 검색하는 래퍼. 데이터가 없으면 예외 없이 빈 결과를 반환한다. |
-| `rag_orchestrator.py` | LangGraph 기반: 사용자 턴마다 RAG 조회 필요 여부를 판단하고 컨텍스트를 보강한다. |
-| `Modelfile.*` | Ollama 커스텀 모델 태그 정의 (아래 "LLM 모델" 참고). |
+```
+bot.py                          # 메인 진입점. 파이프라인 조립 + 세션 시작/종료 이벤트 처리
+services/
+  model_select.py               # 실제 pull된 모델 중 우선순위가 가장 높은 LLM 자동 선택
+  llm_output_cleaner.py         # 추론 블록(</think>, </thought>)·마크다운·이모지 정제
+  mms_tts_kor_service.py        # facebook/mms-tts-kor를 Pipecat TTSService로 감싼 커스텀 구현
+rag/
+  rag_query.py                  # ChromaDB 유사 독서후기 검색 (book_title 스코핑 지원)
+  rag_orchestrator.py           # LangGraph: RAG 필요 여부 판단 + 첫 턴에 책 제목 캡처
+  book_lookup.py                # 국립중앙도서관 서지정보 API로 제목 -> ISBN 조회
+  book_key.py                   # 책 제목 정규화 + 해시 키 생성 (감상문 DB용)
+  review_store.py               # 감상문 SQLite 저장/조회
+  review_summarizer.py          # 세션 종료 시 대화 기록을 1인칭 감상문으로 요약
+ollama/
+  Modelfile.*                   # Ollama 커스텀 모델 태그 정의 (아래 "LLM 모델" 참고)
+```
 
 ## 실행 방법
 
@@ -42,10 +59,13 @@ conda activate voice_rag_pipecat
 pip install -r requirements.txt
 
 # 2) Ollama 모델 준비 (아래 "LLM 모델" 절 참고)
-ollama create exaone3.5-32b-voice -f Modelfile.exaone3_5_32b_voice
+ollama create exaone3.5-32b-voice -f ollama/Modelfile.exaone3_5_32b_voice
 ollama pull bge-m3
 
-# 3) 실행
+# 3) (선택) ISBN 조회를 쓰려면 국립중앙도서관 서지정보 API 인증키 설정
+export VOICE_RAG_NL_CERT_KEY=<발급받은 인증키>
+
+# 4) 실행
 python bot.py -t webrtc --host 0.0.0.0 --port 7860
 ```
 
@@ -53,23 +73,46 @@ python bot.py -t webrtc --host 0.0.0.0 --port 7860
 
 ## LLM 모델
 
-기본 우선순위는 `model_select.py`의 `PREFERRED_MODELS`에 정의되어 있으며, 1순위는
-`exaone3.5-32b-voice`(공식 `exaone3.5:32b` 태그를 기반으로 `num_ctx=4096`,
+기본 우선순위는 `services/model_select.py`의 `PREFERRED_MODELS`에 정의되어 있으며,
+1순위는 `exaone3.5-32b-voice`(공식 `exaone3.5:32b` 태그를 기반으로 `num_ctx=4096`,
 `repeat_penalty=1.2`로 조정한 커스텀 태그)입니다.
 
 커뮤니티 배포판 `ingu627/exaone4.0:32b` 기반 태그들(`exaone4.0-32b-voice` 등)은
 실사용 중 `repeat_penalty`가 사실상 꺼져 있어 응답이 반복 루프에 빠지거나,
 `<thought>`/`</thought>` 추론 태그가 깨지는(예: `</thought >`) 문제가 실측으로
-확인되어 우선순위를 낮췄습니다. 자세한 튜닝 근거는 각 `Modelfile.*` 파일과
-`model_select.py` 주석을 참고하세요.
+확인되어 우선순위를 낮췄습니다. 자세한 튜닝 근거는 각 `ollama/Modelfile.*` 파일과
+`services/model_select.py` 주석을 참고하세요.
+
+## 책 식별 및 ISBN 조회
+
+프론트엔드가 없어 화면으로 책을 선택할 수 없으므로, 세션이 시작되면 봇이 먼저
+"오늘은 어떤 책을 읽으셨나요?"라고 음성으로 물어보고, 그 답변(음성 인식 결과)을
+책 제목으로 캡처합니다. 이 제목으로:
+
+1. 국립중앙도서관 서지정보 유통지원시스템(SEOJI) API(`VOICE_RAG_NL_CERT_KEY`
+   환경변수)로 ISBN을 조회합니다. 인증키가 없으면 조용히 건너뛰고 제목만
+   사용합니다.
+2. ChromaDB 조회 시 `도서명` 메타데이터로 먼저 필터링하고, 일치하는 리뷰가
+   없으면 필터 없이 재검색합니다 (제목 표현이 STT로 살짝 달라져도 RAG 자체가
+   막히지 않도록).
+
+> 콜드스타트 데이터(`dongseo_book_review_pipeline`)에는 애초에 ISBN이 없고
+> 도서명+저자 해시(`book_temp_id`)만 있습니다. 이 저장소의 `book_key.py`는
+> 저자명까지 음성으로 안정적으로 받기 어려워 제목만 해시하므로, 원본
+> 파이프라인의 `book_temp_id`와 값이 다릅니다 (감상문 저장용 키로만 사용).
+
+## 감상문 저장
+
+세션이 끝나면(`on_pipeline_finished`) 전체 대화를 Ollama로 한 번 더 요약 요청해
+참가자 1인칭 감상문(3~5문장)을 만들고, `book_title`/`book_key`와 함께
+`reviews.db`(SQLite, `VOICE_RAG_REVIEW_DB` 환경변수로 경로 변경 가능)에
+저장합니다. 책 제목이 확인되지 않았거나 실질적인 대화가 없었으면 저장을
+건너뜁니다.
 
 ## 알려진 제약 (구현 안 됨)
 
 - **RAG 데이터**: `chroma_db`에 실제 독서후기 데이터가 없으면 RAG는 조용히
   비활성화됩니다 (예외 없이 빈 결과 반환). 콜드스타트 데이터를
   `chroma_db/`(또는 `VOICE_RAG_CHROMA_DIR` 환경변수 경로)에 적재해야 동작합니다.
-- **ISBN 기반 도서 스코핑**: 현재 RAG는 컬렉션 전체를 의미 검색하며, 특정
-  도서(ISBN)로 필터링하는 기능은 구현되어 있지 않습니다.
-- **감상문 영속 저장**: 대화 내용을 별도 DB에 감상문으로 저장하는 기능은 아직
-  없습니다 (세션 중 컨텍스트로만 유지됨).
-- **프론트엔드**: React 클라이언트는 없으며, pipecat 프리빌트 UI로만 테스트합니다.
+- **ISBN 조회 신뢰도**: 국립중앙도서관 API 인증키가 없으면 ISBN 없이 제목만으로
+  동작합니다. 또한 STT로 받은 제목이 부정확하면 조회/매칭에 실패할 수 있습니다.

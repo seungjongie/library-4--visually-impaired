@@ -19,9 +19,10 @@ OLLAMA_EMBEDDINGS_URL = os.environ.get(
     "VOICE_RAG_OLLAMA_EMBEDDINGS_URL", "http://localhost:11434/v1/embeddings"
 )
 EMBEDDING_MODEL = os.environ.get("VOICE_RAG_EMBEDDING_MODEL", "bge-m3")
+_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CHROMA_DIR = os.environ.get(
     "VOICE_RAG_CHROMA_DIR",
-    os.path.join(os.path.dirname(os.path.abspath(__file__)), "chroma_db"),
+    os.path.join(_PROJECT_ROOT, "chroma_db"),
 )
 CHROMA_COLLECTION_NAME = os.environ.get(
     "VOICE_RAG_CHROMA_COLLECTION", "book_reviews_coldstart"
@@ -64,9 +65,16 @@ def embed(text: str) -> list:
     return resp.json()["data"][0]["embedding"]
 
 
-def search_similar_reviews(query_text: str, n_results: int = 3) -> list:
+def search_similar_reviews(query_text: str, n_results: int = 3, book_title: str | None = None) -> list:
     """query_text와 의미적으로 유사한 기존 독서 리뷰 n_results건을 반환한다.
     데이터가 아직 없으면(컬렉션 부재) 빈 리스트를 반환한다.
+
+    book_title이 주어지면 먼저 해당 도서명과 정확히 일치하는 리뷰로만 검색을
+    좁혀본다 (진짜 ISBN 대신 도서명 exact-match로 스코핑 - 음성으로 받은 제목이라
+    ChromaDB 메타데이터의 "도서명"과 토씨까지 같아야 걸린다). 그 필터로 결과가
+    하나도 없으면 - 실제로 다른 도서인지, STT/발화 표현이 살짝 달라 매칭만
+    실패한 건지 구분할 수 없으므로 - 필터 없이 전체 컬렉션에서 한 번 더
+    검색해 최소한 의미적으로 관련 있는 리뷰는 참고할 수 있게 한다.
 
     반환 항목: {"도서명", "저자", "text", "sentiment_tags", "distance"}
     """
@@ -76,7 +84,11 @@ def search_similar_reviews(query_text: str, n_results: int = 3) -> list:
 
     try:
         vec = embed(query_text)
-        res = collection.query(query_embeddings=[vec], n_results=n_results)
+        where = {"도서명": book_title} if book_title else None
+        res = collection.query(query_embeddings=[vec], n_results=n_results, where=where)
+        if book_title and not res["ids"][0]:
+            logger.debug(f"[rag_query] 도서명 '{book_title}' 일치 리뷰 없음, 필터 없이 재검색")
+            res = collection.query(query_embeddings=[vec], n_results=n_results)
     except Exception as e:
         logger.warning(f"[rag_query] 검색 실패, RAG 없이 계속 진행함: {e}")
         return []

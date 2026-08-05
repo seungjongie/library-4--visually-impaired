@@ -11,10 +11,13 @@ GPU 서버 이관판: CPU 랩탑에서는 모델 크기를 작게(Whisper small,
 실행: voice_rag_pipecat/.venv/bin/python bot.py -t webrtc
 콘솔에 뜨는 로컬 URL을 브라우저로 열면 프리빌트 UI로 연결된다.
 """
+import asyncio
+
 from loguru import logger
 
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.audio.vad.vad_analyzer import VADParams
+from pipecat.frames.frames import TTSSpeakFrame
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.worker import PipelineParams, PipelineWorker
 from pipecat.processors.aggregators.llm_context import LLMContext
@@ -33,10 +36,14 @@ from pipecat.turns.user_stop import SpeechTimeoutUserTurnStopStrategy
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
 from pipecat.workers.runner import WorkerRunner
 
-from llm_output_cleaner import LLMOutputCleaner
-from mms_tts_kor_service import MmsTtsKorService
-from model_select import pick_llm_model
-from rag_orchestrator import RagOrchestrator
+from services.llm_output_cleaner import LLMOutputCleaner
+from services.mms_tts_kor_service import MmsTtsKorService
+from services.model_select import pick_llm_model
+from rag import book_key, review_store
+from rag.rag_orchestrator import RagOrchestrator
+from rag.review_summarizer import summarize_review
+
+OPENING_QUESTION = "안녕하세요, 오늘은 어떤 책을 읽으셨나요?"
 
 OLLAMA_BASE_URL = "http://localhost:11434/v1"
 
@@ -120,6 +127,32 @@ async def bot(runner_args: RunnerArguments):
         pipeline,
         params=PipelineParams(audio_in_sample_rate=16000, audio_out_sample_rate=16000),
     )
+
+    @worker.event_handler("on_pipeline_started")
+    async def on_started(task, frame):
+        # append_to_context=True(기본값)라 이 질문도 LLM 컨텍스트에 assistant
+        # 턴으로 남아, 다음 사용자 발화가 자연스럽게 "책 제목에 대한 답"으로
+        # 이어진다. RagOrchestrator는 이 첫 답변을 book_title로 캡처한다.
+        await worker.queue_frame(TTSSpeakFrame(text=OPENING_QUESTION))
+
+    @worker.event_handler("on_pipeline_finished")
+    async def on_finished(task, frame):
+        if not rag.book_title:
+            logger.debug("[bot] 책 제목 미확인, 감상문 저장 생략")
+            return
+        try:
+            summary = await asyncio.to_thread(summarize_review, llm_model, context.get_messages())
+            if not summary:
+                logger.info("[bot] 감상문 저장 생략 (요약할 대화 내용 없음)")
+                return
+            review_store.save_review(
+                book_title=rag.book_title,
+                book_key=book_key.book_key_from_title(rag.book_title),
+                review_text=summary,
+            )
+            logger.info(f"[bot] 감상문 저장 완료: {rag.book_title} (ISBN={rag.book_isbn})")
+        except Exception as e:
+            logger.warning(f"[bot] 감상문 저장 실패: {e}")
 
     runner = WorkerRunner()
     logger.info(f"=== WebRTC 세션 시작 (LLM={llm_model}, STT=large-v3) ===")

@@ -18,7 +18,7 @@ from loguru import logger
 from pipecat.frames.frames import Frame, LLMContextFrame
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
-import rag_query
+from . import book_lookup, rag_query
 
 RAG_MIN_MESSAGE_LEN = 6  # 이보다 짧은 대답("네", "응")은 RAG 조회 생략
 
@@ -26,12 +26,13 @@ RAG_MIN_MESSAGE_LEN = 6  # 이보다 짧은 대답("네", "응")은 RAG 조회 �
 class InterviewState(TypedDict):
     user_message: str
     turn_count: int
+    book_title: str | None
     needs_rag: bool
     rag_results: list
 
 
 def _classify_node(state: InterviewState) -> InterviewState:
-    # 첫 턴(인사/도입)은 RAG 없이, 그 이후는 발화 길이로 대략 판단.
+    # 첫 턴(책 제목 답변)은 RAG 없이, 그 이후는 발화 길이로 대략 판단.
     state["needs_rag"] = (
         state["turn_count"] > 0 and len(state["user_message"]) >= RAG_MIN_MESSAGE_LEN
     )
@@ -39,7 +40,9 @@ def _classify_node(state: InterviewState) -> InterviewState:
 
 
 def _rag_node(state: InterviewState) -> InterviewState:
-    state["rag_results"] = rag_query.search_similar_reviews(state["user_message"])
+    state["rag_results"] = rag_query.search_similar_reviews(
+        state["user_message"], book_title=state.get("book_title")
+    )
     return state
 
 
@@ -76,11 +79,21 @@ def _last_user_message(messages: list):
 
 
 class RagOrchestrator(FrameProcessor):
-    """사용자 턴마다 LangGraph로 RAG 필요 여부를 판단하고 컨텍스트를 보강한다."""
+    """사용자 턴마다 LangGraph로 RAG 필요 여부를 판단하고 컨텍스트를 보강한다.
+
+    첫 사용자 턴(turn_count == 0)은 봇이 세션 시작 시 물어보는 "오늘 어떤 책
+    읽으셨나요?" 질문에 대한 답으로 취급해, RAG 조회 없이 책 제목으로만
+    캡처한다 (bot.py의 on_pipeline_started 참고). 이후 턴부터는 이 책 제목으로
+    RAG 검색을 스코핑하고, 국립중앙도서관 서지정보 API로 ISBN도 함께 조회해둔다
+    (인증키 없으면 book_lookup이 조용히 None을 반환하므로 제목 스코핑만으로
+    계속 동작함).
+    """
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self._turn_count = 0
+        self.book_title: str | None = None
+        self.book_isbn: str | None = None
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
@@ -88,6 +101,18 @@ class RagOrchestrator(FrameProcessor):
         if isinstance(frame, LLMContextFrame):
             messages = frame.context.get_messages()
             user_message = _last_user_message(messages)
+
+            if user_message and self._turn_count == 0:
+                self.book_title = user_message.strip()
+                try:
+                    info = await asyncio.to_thread(book_lookup.lookup_isbn_by_title, self.book_title)
+                    if info and info.get("isbn"):
+                        self.book_isbn = info["isbn"]
+                        logger.info(f"[RagOrchestrator] 책 확정: {self.book_title} (ISBN {self.book_isbn})")
+                    else:
+                        logger.info(f"[RagOrchestrator] 책 확정(ISBN 조회 실패/미설정): {self.book_title}")
+                except Exception as e:
+                    logger.warning(f"[RagOrchestrator] ISBN 조회 중 오류, 제목만 사용: {e}")
 
             if user_message:
                 try:
@@ -98,6 +123,7 @@ class RagOrchestrator(FrameProcessor):
                         {
                             "user_message": user_message,
                             "turn_count": self._turn_count,
+                            "book_title": self.book_title,
                             "needs_rag": False,
                             "rag_results": [],
                         },
