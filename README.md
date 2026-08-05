@@ -19,8 +19,8 @@ WebRTC 입력 (SmallWebRTCTransport)
        ├ 첫 턴: 세션 시작 시 봇이 먼저 물어본 "어떤 책 읽으셨나요?"에 대한
        │        답을 book_title로 캡처하고, 국립중앙도서관 서지정보 API로
        │        ISBN을 조회한다 (인증키 없으면 조용히 건너뜀)
-       └ 이후 턴: book_title로 스코핑해 ChromaDB에서 유사 독서후기 검색
-                  → 시스템 메시지로 컨텍스트 주입
+       └ 이후 턴: 사용자 발화를 BGE-M3(Ollama)로 임베딩해 book_title로 스코핑한
+                  ChromaDB에서 유사 독서후기 검색 → 시스템 메시지로 컨텍스트 주입
   → OLLamaLLMService (EXAONE, Ollama 로컬 서빙)
   → LLMOutputCleaner (추론(<think>/<thought>) 블록 제거, 마크다운/이모지 정제)
   → MmsTtsKorService (facebook/mms-tts-kor 커스텀 TTS)
@@ -102,6 +102,18 @@ exaone3_5_32b_voice`)입니다. 실측 결과 0.6~2초 만에 매번 깔끔한 �
 > 도서명+저자 해시(`book_temp_id`)만 있습니다. 이 저장소의 `book_key.py`는
 > 저자명까지 음성으로 안정적으로 받기 어려워 제목만 해시하므로, 원본
 > 파이프라인의 `book_temp_id`와 값이 다릅니다 (감상문 저장용 키로만 사용).
+
+## 임베딩 · 콜드스타트 데이터
+
+RAG 검색 시 사용자 발화는 `rag/rag_query.py`의 `embed()`가 Ollama의 `bge-m3`
+모델로 임베딩합니다. ChromaDB에 실제로 쌓여있는 독서후기 벡터도 반드시 같은
+모델(BGE-M3)로 임베딩되어 있어야 코사인 유사도 비교가 의미가 있습니다.
+
+**이 저장소는 ChromaDB에 데이터를 채우는 과정을 포함하지 않습니다.** 콜드스타트
+독서후기(한국동서발전㈜ 공공데이터)를 전처리 → 감정 태깅 → BGE-M3 임베딩 →
+ChromaDB 적재하는 배치 파이프라인은 `dongseo_book_review_pipeline`이라는
+별도 저장소이며, 그 결과물(ChromaDB 데이터)만 `chroma_db/`(또는
+`VOICE_RAG_CHROMA_DIR`)에 복사해 넣으면 이 서비스가 그대로 읽어 씁니다.
 
 ## 감상문 저장
 
