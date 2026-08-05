@@ -1,0 +1,8 @@
+FROM ingu627/exaone4.0:32b
+PARAMETER num_ctx 4096
+PARAMETER num_predict 320
+PARAMETER repeat_penalty 1.2
+PARAMETER repeat_last_n 256
+PARAMETER stop [|endofturn|]
+PARAMETER temperature 0.6
+PARAMETER top_p 0.95

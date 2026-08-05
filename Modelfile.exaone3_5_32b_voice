@@ -1,0 +1,7 @@
+FROM exaone3.5:32b
+PARAMETER num_ctx 4096
+PARAMETER num_predict 250
+PARAMETER repeat_penalty 1.2
+PARAMETER repeat_last_n 256
+PARAMETER stop [|endofturn|]
+PARAMETER temperature 0.6

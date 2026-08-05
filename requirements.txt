@@ -1,0 +1,9 @@
+pipecat-ai[whisper,ollama,silero,runner,webrtc]
+torch
+transformers
+uroman
+soundfile
+requests
+langgraph
+chromadb
+ollama

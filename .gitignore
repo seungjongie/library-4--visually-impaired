@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.venv/
+*.log
+chroma_db/
+bin/
