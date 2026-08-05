@@ -47,7 +47,7 @@ rag/
   review_store.py               # 감상문 SQLite 저장/조회
   review_summarizer.py          # 세션 종료 시 대화 기록을 1인칭 감상문으로 요약
 ollama/
-  Modelfile.*                   # Ollama 커스텀 모델 태그 정의 (아래 "LLM 모델" 참고)
+  Modelfile.exaone3_5_32b_voice # 최종 채택 LLM의 Ollama 커스텀 태그 정의 (아래 "LLM 모델" 참고)
 ```
 
 ## 실행 방법
@@ -73,15 +73,17 @@ python bot.py -t webrtc --host 0.0.0.0 --port 7860
 
 ## LLM 모델
 
-기본 우선순위는 `services/model_select.py`의 `PREFERRED_MODELS`에 정의되어 있으며,
-1순위는 `exaone3.5-32b-voice`(공식 `exaone3.5:32b` 태그를 기반으로 `num_ctx=4096`,
-`repeat_penalty=1.2`로 조정한 커스텀 태그)입니다.
+최종 채택 모델은 `exaone3.5-32b-voice`(공식 `exaone3.5:32b` 태그를 기반으로
+`num_ctx=4096`, `repeat_penalty=1.2`로 조정한 커스텀 태그, `ollama/Modelfile.
+exaone3_5_32b_voice`)입니다. 실측 결과 0.6~2초 만에 매번 깔끔한 단일 답변을
+내놓았습니다 (반복/메타발언/이상한 태그 없음).
 
-커뮤니티 배포판 `ingu627/exaone4.0:32b` 기반 태그들(`exaone4.0-32b-voice` 등)은
-실사용 중 `repeat_penalty`가 사실상 꺼져 있어 응답이 반복 루프에 빠지거나,
+커뮤니티 배포판 `ingu627/exaone4.0:32b` 기반으로도 커스텀 태그를 만들어 시도했지만,
+실사용 중 `repeat_penalty`가 사실상 꺼져 있어 응답이 반복 루프에 빠지거나
 `<thought>`/`</thought>` 추론 태그가 깨지는(예: `</thought >`) 문제가 실측으로
-확인되어 우선순위를 낮췄습니다. 자세한 튜닝 근거는 각 `ollama/Modelfile.*` 파일과
-`services/model_select.py` 주석을 참고하세요.
+확인되어 폐기했습니다. 순정 태그(`exaone3.5:32b`, `ingu627/exaone4.0:1.2b`)는
+`services/model_select.py`의 `PREFERRED_MODELS`에 별도 Modelfile 없이 바로 pull
+가능한 안전망으로 남겨뒀습니다.
 
 ## 책 식별 및 ISBN 조회
 

@@ -12,22 +12,21 @@ from loguru import logger
 
 # 우선순위: 실측 안정성/속도 기준으로 정렬.
 #
-# "exaone3.5-32b-voice"가 1순위: 공식 exaone3.5:32b 태그를 기반으로 num_ctx=4096,
-# repeat_penalty=1.2로만 조정한 커스텀 태그. 실측 결과 0.6~2초, 매번 깔끔한
-# 단일 답변(반복/메타발언/이상한 태그 없음).
+# "exaone3.5-32b-voice"가 최종 선택: 공식 exaone3.5:32b 태그를 기반으로
+# num_ctx=4096, repeat_penalty=1.2로만 조정한 커스텀 태그(ollama/Modelfile.
+# exaone3_5_32b_voice). 실측 결과 0.6~2초, 매번 깔끔한 단일 답변(반복/
+# 메타발언/이상한 태그 없음).
 #
-# "exaone4.0-32b-voice"(ingu627 커뮤니티 배포판 기반)는 2순위로 내림: 실제
-# 대화에서 <thought>/</thought> 추론 블록이 불안정하게 새거나(태그가
-# "</thought >"처럼 깨지기도 함), repeat_penalty=1(기본값, 사실상 꺼짐) 탓에
-# "답: ... 답: ..."을 수십 번 반복하는 무한루프에 빠진 사례를 실측으로 확인함.
-# repeat_penalty=1.2/num_predict 캡으로 완화는 했지만 exaone3.5보다 여전히
-# 불안정해서 순위를 내렸다.
+# ingu627 커뮤니티 배포판(exaone4.0:32b) 기반 커스텀 태그는 실제 대화에서
+# <thought>/</thought> 추론 블록이 불안정하게 새거나(태그가 "</thought >"
+# 처럼 깨지기도 함), repeat_penalty가 기본값(사실상 꺼짐)이라 "답: ... 답:
+# ..."을 수십 번 반복하는 무한루프에 빠진 사례를 실측으로 확인해 폐기했다.
+# 아래 나머지 항목은 커스텀 튜닝 없는 순정 Ollama 태그라 별도 Modelfile
+# 없이도 항상 pull 가능한 안전망 역할만 한다.
 #
-# (HANDOFF.md 기록: Qwen 계열은 1.5b급에서 한국어가 약해 배제됨)
+# (Qwen 계열은 1.5b급에서 한국어가 약해 배제됨)
 PREFERRED_MODELS = [
     "exaone3.5-32b-voice:latest",
-    "exaone4.0-32b-voice:latest",
-    "ingu627/exaone4.0:32b",
     "exaone3.5:32b",
     "ingu627/exaone4.0:1.2b",
 ]
