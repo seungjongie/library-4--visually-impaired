@@ -109,11 +109,12 @@ RAG 검색 시 사용자 발화는 `rag/rag_query.py`의 `embed()`가 Ollama의 
 모델로 임베딩합니다. ChromaDB에 실제로 쌓여있는 독서후기 벡터도 반드시 같은
 모델(BGE-M3)로 임베딩되어 있어야 코사인 유사도 비교가 의미가 있습니다.
 
-**이 저장소는 ChromaDB에 데이터를 채우는 과정을 포함하지 않습니다.** 콜드스타트
-독서후기(한국동서발전㈜ 공공데이터)를 전처리 → 감정 태깅 → BGE-M3 임베딩 →
-ChromaDB 적재하는 배치 파이프라인은 `dongseo_book_review_pipeline`이라는
-별도 저장소이며, 그 결과물(ChromaDB 데이터)만 `chroma_db/`(또는
-`VOICE_RAG_CHROMA_DIR`)에 복사해 넣으면 이 서비스가 그대로 읽어 씁니다.
+**이 저장소는 콜드스타트 대량 적재 과정을 포함하지 않습니다.** 독서후기 공공데이터
+(한국동서발전㈜)를 전처리 → 감정 태깅 → BGE-M3 임베딩 → ChromaDB 적재하는 1회성
+배치 파이프라인은 `dongseo_book_review_pipeline`이라는 별도 저장소이며, 그
+결과물(ChromaDB 데이터)만 `chroma_db/`(또는 `VOICE_RAG_CHROMA_DIR`)에 복사해
+넣으면 이 서비스가 그대로 읽어 씁니다. 다만 서비스가 살아있는 동안에는 이
+저장소 자체가 ChromaDB에 새 문서를 추가로 색인합니다 — 아래 "감상문 저장" 참고.
 
 ## 감상문 저장
 
@@ -122,3 +123,11 @@ ChromaDB 적재하는 배치 파이프라인은 `dongseo_book_review_pipeline`�
 `reviews.db`(SQLite, `VOICE_RAG_REVIEW_DB` 환경변수로 경로 변경 가능)에
 저장합니다. 책 제목이 확인되지 않았거나 실질적인 대화가 없었으면 저장을
 건너뜁니다.
+
+저장 직후 같은 감상문을 `rag/rag_query.py`의 `add_review_to_index()`가 BGE-M3로
+임베딩해 ChromaDB에도 색인합니다(되먹임 루프) — 다음 세션부터 같은 책 이야기가
+나오면 이 감상문도 RAG 검색 대상에 포함됩니다. 콜드스타트 공공데이터와 섞이지
+않도록 `source_detail: "서비스감상문"` 메타데이터로 구분해뒀습니다. 이 색인은
+reviews.db 저장이 끝난 뒤 별도로 시도되며, 실패해도(임베딩 서버 연결 오류 등)
+예외를 던지지 않고 조용히 건너뜁니다 — reviews.db 저장 자체는 이미 끝난
+상태이므로 감상문이 유실되지는 않습니다.

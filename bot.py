@@ -12,6 +12,7 @@ GPU 서버 이관판: CPU 랩탑에서는 모델 크기를 작게(Whisper small,
 콘솔에 뜨는 로컬 URL을 브라우저로 열면 프리빌트 UI로 연결된다.
 """
 import asyncio
+import time
 
 from loguru import logger
 
@@ -41,6 +42,7 @@ from services.mms_tts_kor_service import MmsTtsKorService
 from services.model_select import pick_llm_model
 from rag import book_key, review_store
 from rag.rag_orchestrator import RagOrchestrator
+from rag.rag_query import add_review_to_index
 from rag.review_summarizer import summarize_review
 
 OPENING_QUESTION = "안녕하세요, 오늘은 어떤 책을 읽으셨나요?"
@@ -145,12 +147,19 @@ async def bot(runner_args: RunnerArguments):
             if not summary:
                 logger.info("[bot] 감상문 저장 생략 (요약할 대화 내용 없음)")
                 return
-            review_store.save_review(
-                book_title=rag.book_title,
-                book_key=book_key.book_key_from_title(rag.book_title),
-                review_text=summary,
+            key = book_key.book_key_from_title(rag.book_title)
+            review_store.save_review(book_title=rag.book_title, book_key=key, review_text=summary)
+
+            # 방금 만든 감상문을 ChromaDB에도 색인해 다음 세션부터 RAG가 참고할
+            # 수 있게 한다 (되먹임 루프). doc_id는 book_key+타임스탬프로 세션마다
+            # 유일하게 만든다.
+            doc_id = f"{key}_{int(time.time())}"
+            indexed = await asyncio.to_thread(add_review_to_index, rag.book_title, summary, doc_id)
+
+            logger.info(
+                f"[bot] 감상문 저장 완료: {rag.book_title} (ISBN={rag.book_isbn}, "
+                f"RAG 색인={'성공' if indexed else '실패/건너뜀'})"
             )
-            logger.info(f"[bot] 감상문 저장 완료: {rag.book_title} (ISBN={rag.book_isbn})")
         except Exception as e:
             logger.warning(f"[bot] 감상문 저장 실패: {e}")
 

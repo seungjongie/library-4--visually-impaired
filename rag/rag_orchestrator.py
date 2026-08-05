@@ -66,7 +66,10 @@ _graph_app = _build_graph()
 def _format_rag_context(results: list) -> str:
     lines = ["다른 독자들이 비슷한 내용에 대해 남긴 감상 (참고용, 답변은 자연스럽게만 비칠 것):"]
     for r in results:
-        lines.append(f"- 《{r['도서명']}》({r['저자']}): {r['text']}")
+        # 서비스에서 방금 쌓인 감상문(add_review_to_index)은 저자 정보가 없어
+        # 빈 괄호로 나오지 않도록 저자 있을 때만 붙인다.
+        author = f"({r['저자']})" if r.get("저자") else ""
+        lines.append(f"- 《{r['도서명']}》{author}: {r['text']}")
     return "\n".join(lines)
 
 

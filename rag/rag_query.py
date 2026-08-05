@@ -109,6 +109,47 @@ def search_similar_reviews(query_text: str, n_results: int = 3, book_title: str 
     return results
 
 
+def add_review_to_index(book_title: str, review_text: str, doc_id: str) -> bool:
+    """세션 종료 시 만들어진 감상문을 ChromaDB에 새 문서로 색인해, 다음 세션부터
+    RAG 검색 대상에 포함되게 한다 (되먹임 루프). 콜드스타트 공공데이터와 섞이지
+    않도록 source_detail="서비스감상문" 메타데이터로 구분한다.
+
+    컬렉션이 아직 없으면(콜드스타트 데이터 미적재 상태) 새로 만든다 - 콜드스타트
+    없이도 서비스가 스스로 RAG 소스를 쌓아나갈 수 있어야 하기 때문이다. 임베딩/
+    적재 실패는 예외를 던지지 않고 False만 반환한다 - 이미 reviews.db(SQLite)
+    저장은 끝난 뒤라, RAG 색인 실패가 감상문 저장 자체의 실패로 이어지면 안 된다.
+    """
+    if not book_title or not review_text:
+        return False
+
+    try:
+        vec = embed(review_text)
+    except Exception as e:
+        logger.warning(f"[rag_query] 감상문 임베딩 실패, ChromaDB 색인 건너뜀: {e}")
+        return False
+
+    global _collection, _collection_unavailable
+    try:
+        client = chromadb.PersistentClient(path=CHROMA_DIR)
+        collection = client.get_or_create_collection(
+            CHROMA_COLLECTION_NAME, metadata={"hnsw:space": "cosine"}
+        )
+        collection.upsert(
+            ids=[doc_id],
+            embeddings=[vec],
+            documents=[review_text],
+            metadatas=[{"도서명": book_title, "저자": "", "source_detail": "서비스감상문"}],
+        )
+        # get_collection()이 실패로 캐싱해둔 상태였다면(콜드스타트 미적재) 여기서
+        # 방금 만든 컬렉션으로 갱신해 이후 검색부터 바로 반영되게 한다.
+        _collection = collection
+        _collection_unavailable = False
+        return True
+    except Exception as e:
+        logger.warning(f"[rag_query] ChromaDB 색인 실패: {e}")
+        return False
+
+
 if __name__ == "__main__":
     import json
 
