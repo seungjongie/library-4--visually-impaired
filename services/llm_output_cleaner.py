@@ -14,6 +14,8 @@
 """
 import re
 
+from loguru import logger
+
 from pipecat.frames.frames import (
     Frame,
     LLMFullResponseEndFrame,
@@ -43,6 +45,11 @@ _MARKDOWN_RULES = [
     (re.compile(r"^[\-\*•]\s+", re.MULTILINE), ""),        # 리스트 기호(-, *, •)
     (re.compile(r"^\d+[.)]\s*", re.MULTILINE), ""),        # 번호 목록(1. / 2))
     (re.compile(r"^>\s*", re.MULTILINE), ""),              # 인용
+    (re.compile(r"^[-*_]{2,}\s*", re.MULTILINE), ""),      # 구분선(---, ***, ___), 뒤에 공백 없이 바로
+                                                            # 이어붙는 경우("---하지만")까지 포함
+    (re.compile(r"^\[[^\]]{2,40}\]\s*", re.MULTILINE), ""),  # 실제 유출된 "[INSTRUCTION] ..." 같은
+                                                              # 대괄호 메타 태그. 음성 대화 답변엔
+                                                              # 대괄호 태그가 나올 일이 없으므로 안전.
 ]
 
 _EMOJI_PATTERN = re.compile(
@@ -84,6 +91,7 @@ class LLMOutputCleaner(FrameProcessor):
             await self._flush_sentence_buffer()
             await self.push_frame(frame, direction)
         elif isinstance(frame, TextFrame):
+            logger.debug(f"[LLMOutputCleaner] raw chunk from LLM: {frame.text!r}")
             visible = self._feed_think_filter(frame.text)
             if visible:
                 await self._feed_sentence_buffer(visible)
@@ -139,6 +147,14 @@ class LLMOutputCleaner(FrameProcessor):
         if self._answer_started:
             return ""
         visible = self._think_buffer
+        if visible:
+            # 이 턴엔 </think>나 </thought>가 한 번도 안 나왔다는 뜻 - 즉 모델
+            # 응답 전체가 마크다운/이모지 제거 말고는 아무 필터도 안 거치고
+            # 그대로 TTS로 나간다. 메타 서술("참가자가 ~라고 말했다" 등) 유출
+            # 의심 시 이 로그로 원문을 그대로 확인할 것.
+            logger.warning(
+                f"[LLMOutputCleaner] think-tag 없이 응답 전체가 그대로 통과됨: {visible!r}"
+            )
         self._answer_started = True
         self._think_buffer = ""
         return visible

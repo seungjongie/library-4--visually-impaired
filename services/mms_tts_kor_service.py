@@ -34,7 +34,15 @@ _HAS_SPEAKABLE_CONTENT = re.compile(r"[가-힣a-zA-Z0-9]")
 class MmsTtsKorService(TTSService):
     """facebook/mms-tts-kor 기반 로컬 한국어 TTS 서비스."""
 
-    def __init__(self, *, device: str | None = None, **kwargs):
+    def __init__(
+        self,
+        *,
+        device: str | None = None,
+        speaking_rate: float = 1.0,
+        noise_scale: float = 0.667,
+        noise_scale_duration: float = 0.8,
+        **kwargs,
+    ):
         super().__init__(
             push_start_frame=True,
             push_stop_frames=True,
@@ -47,6 +55,15 @@ class MmsTtsKorService(TTSService):
         self._tokenizer = AutoTokenizer.from_pretrained(MODEL_ID)
         self._model = VitsModel.from_pretrained(MODEL_ID).to(self._device)
         self._model.eval()
+
+        # VITS 기본값(speaking_rate=1.0, noise_scale=0.667, noise_scale_duration=0.8)
+        # 그대로 두면 억양 변화가 거의 없어 또박또박 읽는 느낌이 강하다. noise_scale/
+        # noise_scale_duration을 올리면 음높이·리듬에 자연스러운 변주가 생기고,
+        # speaking_rate를 살짝 낮추면 인터뷰어다운 차분한 속도가 된다. 값은 생성자
+        # 인자로 노출해뒀으니 실제 음성 들어보면서 bot.py에서 조정할 것.
+        self._model.config.speaking_rate = speaking_rate
+        self._model.config.noise_scale = noise_scale
+        self._model.config.noise_scale_duration = noise_scale_duration
         self._native_sample_rate = self._model.config.sampling_rate
         self._resampler = create_stream_resampler()
 
