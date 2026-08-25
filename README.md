@@ -91,10 +91,9 @@ exaone3_5_32b_voice`)입니다. 실측 결과 0.6~2초 만에 매번 깔끔한 �
    없으면 필터 없이 재검색합니다 (제목 표현이 STT로 살짝 달라져도 RAG 자체가
    막히지 않도록).
 
-> 콜드스타트 데이터(`dongseo_book_review_pipeline`)에는 애초에 ISBN이 없고
-> 도서명+저자 해시(`book_temp_id`)만 있습니다. 이 저장소의 `book_key.py`는
-> 저자명까지 음성으로 안정적으로 받기 어려워 제목만 해시하므로, 원본
-> 파이프라인의 `book_temp_id`와 값이 다릅니다 (감상문 저장용 키로만 사용).
+> 콜드스타트 원본(`coldstart_data/dongseo_book_review_raw.csv`)에는 애초에
+> ISBN이 없습니다. `book_key.py`는 저자명까지 음성으로 안정적으로 받기
+> 어려워 도서명만 해시해 감상문 저장용 키(`book_key`)를 만듭니다.
 
 ## 임베딩 · 콜드스타트 데이터
 
@@ -102,10 +101,26 @@ RAG 검색 시 사용자 발화는 `rag/rag_query.py`의 `embed()`가 Ollama의 
 모델로 임베딩합니다. ChromaDB에 실제로 쌓여있는 독서후기 벡터도 반드시 같은
 모델(BGE-M3)로 임베딩되어 있어야 코사인 유사도 비교가 의미가 있습니다.
 
-독서후기 공공데이터(한국동서발전㈜)를 전처리 → 감정 태깅 → BGE-M3 임베딩 → ChromaDB 적재하는 1회성
-배치 파이프라인은 `dongseo_book_review_pipeline`이라는 별도 저장소이며, 그
-결과물(ChromaDB 데이터)만 `chroma_db/`(또는 `VOICE_RAG_CHROMA_DIR`)에 복사해
-넣으면 이 서비스가 그대로 읽어 씁니다.
+콜드스타트 원본은 독서후기 공공데이터(한국동서발전㈜, `coldstart_data/
+dongseo_book_review_raw.csv`)로, 1회성 전처리 → BGE-M3 임베딩 → ChromaDB 적재
+파이프라인이 이 저장소 안에 포함되어 있습니다.
+
+```
+coldstart_data/
+  dongseo_book_review_raw.csv    # 공공데이터 원본(인코딩 복원 완료)
+  clean_reviews.py                # 1단계: 규칙 기반 정제 (중복/빈 값 제거, 공백 정리)
+  dongseo_book_review_clean.csv   # 정제 결과
+  enrich_and_import.py            # 2단계: LLM(qwen2.5:7b)으로 sentiment_tags 보강
+                                   # + BGE-M3 임베딩 + ChromaDB(book_reviews_coldstart) 적재
+```
+
+리뷰 원문 자체는 LLM이 다시 쓰지 않습니다 — 실제 독자가 쓴 글이라는 진정성이
+중요하고, 재작성은 환각/왜곡 위험이 있기 때문입니다. LLM은 각 리뷰에
+`sentiment_tags`(감정·주제 키워드 2~4개)만 새로 붙이며, 이 값은 RAG 컨텍스트를
+더 구체적으로 만드는 데 쓰입니다. `chroma_db/`에 이미 데이터가 있으면 그대로
+읽어 쓰고, 없으면 서비스가 RAG 없이(빈 컨텍스트로) 계속 진행합니다. 서비스가
+살아있는 동안에는 이 저장소 자체도 ChromaDB에 새 문서를 추가로 색인합니다 —
+아래 "감상문 저장" 참고.
 
 ## 감상문 저장
 
